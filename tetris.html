@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Тетрис</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background: #0f0f19;
+            color: #e6e6e6;
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            user-select: none;
+            touch-action: manipulation;
+        }
+
+        #hud {
+            display: flex;
+            justify-content: space-between;
+            width: 300px;
+            margin-bottom: 8px;
+            font-size: 16px;
+        }
+
+        #board {
+            display: grid;
+            grid-template-columns: repeat(10, 30px);
+            grid-template-rows: repeat(20, 30px);
+            gap: 1px;
+            background: #28283c;
+            border: 2px solid #3a3a55;
+        }
+
+        .cell {
+            background: #0f0f19;
+        }
+
+        #controls {
+            display: grid;
+            grid-template-columns: repeat(4, 72px);
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        button {
+            height: 70px;
+            font-size: 30px;
+            background: #32324b;
+            color: #e6e6e6;
+            border: none;
+            border-radius: 12px;
+            cursor: pointer;
+        }
+
+            button:active {
+                background: #5a5a82;
+            }
+
+        #overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.8);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            gap: 16px;
+            font-size: 28px;
+            color: #ff5050;
+        }
+
+            #overlay button {
+                font-size: 18px;
+                height: 50px;
+                padding: 0 24px;
+                color: #fff;
+            }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <span>Очки: <b id="score">0</b></span>
+        <span>Линии: <b id="lines">0</b></span>
+        <span>Ур: <b id="level">1</b></span>
+    </div>
+
+    <div id="board"></div>
+
+    <div id="controls">
+        <button data-act="left">◀</button>
+        <button data-act="rotate">⟳</button>
+        <button data-act="right">▶</button>
+        <button data-act="down">▼</button>
+    </div>
+
+    <div id="overlay">
+        <div>GAME OVER</div>
+        <button id="restart">Заново</button>
+    </div>
+
+    <script>
+        const COLS = 10, ROWS = 20, CELL = 30;
+
+        const SHAPES = [
+        [[1,1,1,1]],
+        [[1,1],[1,1]],
+        [[0,1,0],[1,1,1]],
+        [[0,1,1],[1,1,0]],
+        [[1,1,0],[0,1,1]],
+        [[1,0,0],[1,1,1]],
+        [[0,0,1],[1,1,1]],
+        ];
+
+        const COLORS = [
+        null,
+        '#00ffff', // I
+        '#ffff00', // O
+        '#a000c8', // T
+        '#00ff00', // S
+        '#ff0000', // Z
+        '#0064ff', // J
+        '#ffa500', // L
+        ];
+
+        const boardEl = document.getElementById('board');
+        const scoreEl = document.getElementById('score');
+        const linesEl = document.getElementById('lines');
+        const levelEl = document.getElementById('level');
+        const overlay = document.getElementById('overlay');
+        const restartBtn = document.getElementById('restart');
+
+        let board, piece, score, lines, level, gameOver;
+        let fallTime = 0, lastTime = 0, fallSpeed = 500;
+
+        // Создаём сетку DOM один раз
+        const cells = [];
+        for (let r = 0; r < ROWS; r++) {
+        const row = [];
+        for (let c = 0; c < COLS; c++) {
+        const div = document.createElement('div');
+        div.className = 'cell';
+        boardEl.appendChild(div);
+        row.push(div);
+        }
+        cells.push(row);
+        }
+
+        function newPiece() {
+        const idx = Math.floor(Math.random() * SHAPES.length);
+        const shape = SHAPES[idx].map(r => r.slice());
+        return {
+        shape,
+        color: idx + 1,
+        x: Math.floor(COLS / 2) - Math.floor(shape[0].length / 2),
+        y: 0
+        };
+        }
+
+        function valid(shape, x, y) {
+        for (let r = 0; r < shape.length; r++) {
+        for (let c = 0; c < shape[r].length; c++) {
+        if (!shape[r][c]) continue;
+        const nx = x + c, ny = y + r;
+        if (nx < 0 || nx >= COLS || ny >= ROWS) return false;
+        if (ny >= 0 && board[ny][nx]) return false;
+        }
+        }
+        return true;
+        }
+
+        function rotate(shape) {
+        return shape[0].map((_, i) => shape.map(row => row[i]).reverse());
+        }
+
+        function ghostY() {
+        let y = piece.y;
+        while (valid(piece.shape, piece.x, y + 1)) y++;
+        return y;
+        }
+
+        function lockPiece() {
+        for (let r = 0; r < piece.shape.length; r++) {
+        for (let c = 0; c < piece.shape[r].length; c++) {
+        if (piece.shape[r][c]) {
+        board[piece.y + r][piece.x + c] = piece.color;
+        }
+        }
+        }
+        clearLines();
+        piece = newPiece();
+        if (!valid(piece.shape, piece.x, piece.y)) {
+        gameOver = true;
+        overlay.style.display = 'flex';
+        }
+        }
+
+        function clearLines() {
+        const full = [];
+        for (let r = 0; r < ROWS; r++) {
+        if (board[r].every(v => v)) full.push(r);
+        }
+        if (!full.length) return;
+        for (const r of full) {
+        board.splice(r, 1);
+        board.unshift(new Array(COLS).fill(0));
+        }
+        const n = full.length;
+        lines += n;
+        score += ({1:100, 2:300, 3:500, 4:800})[n] * level;
+        const newLevel = Math.floor(lines / 10) + 1;
+        if (newLevel > level) {
+        level = newLevel;
+        fallSpeed = Math.max(100, 500 - (level - 1) * 40);
+        }
+        scoreEl.textContent = score;
+        linesEl.textContent = lines;
+        levelEl.textContent = level;
+        }
+
+        function draw() {
+        // Стираем всё
+        for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+        cells[r][c].style.background = board[r][c]
+        ? COLORS[board[r][c]]
+        : '#0f0f19';
+        }
+        }
+        if (gameOver) return;
+
+        // Тень
+        const gy = ghostY();
+        for (let r = 0; r < piece.shape.length; r++) {
+        for (let c = 0; c < piece.shape[r].length; c++) {
+        if (piece.shape[r][c]) {
+        const ny = gy + r;
+        if (ny >= 0 && ny < ROWS) {
+        cells[ny][piece.x + c].style.background = 'rgba(255,255,255,0.15)';
+        }
+        }
+        }
+        }
+
+        // Текущая фигура
+        for (let r = 0; r < piece.shape.length; r++) {
+        for (let c = 0; c < piece.shape[r].length; c++) {
+        if (piece.shape[r][c]) {
+        const ny = piece.y + r;
+        if (ny >= 0 && ny < ROWS) {
+        cells[ny][piece.x + c].style.background = COLORS[piece.color];
+        }
+        }
+        }
+        }
+        }
+
+        function hardDrop() {
+        if (gameOver) return;
+        const gy = ghostY();
+        score += (gy - piece.y) * 2;
+        piece.y = gy;
+        lockPiece();
+        fallTime = 0;
+        draw();
+        }
+
+        function press(act) {
+        if (gameOver) return;
+        if (act === 'left' && valid(piece.shape, piece.x - 1, piece.y)) piece.x--;
+        else if (act === 'right' && valid(piece.shape, piece.x + 1, piece.y)) piece.x++;
+        else if (act === 'down') {
+        if (valid(piece.shape, piece.x, piece.y + 1)) piece.y++;
+        fallTime = 0;
+        }
+        else if (act === 'rotate') {
+        const rot = rotate(piece.shape);
+        if (valid(rot, piece.x, piece.y)) piece.shape = rot;
+        }
+        draw();
+        }
+
+        function reset() {
+        board = Array.from({length: ROWS}, () => new Array(COLS).fill(0));
+        piece = newPiece();
+        score = 0; lines = 0; level = 1;
+        fallTime = 0; fallSpeed = 500;
+        gameOver = false;
+        scoreEl.textContent = 0;
+        linesEl.textContent = 0;
+        levelEl.textContent = 1;
+        overlay.style.display = 'none';
+        draw();
+        }
+
+        function loop(t) {
+        const dt = t - lastTime;
+        lastTime = t;
+        if (!gameOver) {
+        fallTime += dt;
+        if (fallTime >= fallSpeed) {
+        fallTime = 0;
+        if (valid(piece.shape, piece.x, piece.y + 1)) piece.y++;
+        else lockPiece();
+        draw();
+        }
+        }
+        requestAnimationFrame(loop);
+        }
+
+        // Кнопки
+        document.querySelectorAll('#controls button').forEach(btn => {
+        btn.addEventListener('click', () => {
+        const act = btn.dataset.act;
+        if (act === 'down') hardDrop();
+        else press(act);
+        });
+        });
+
+        restartBtn.addEventListener('click', reset);
+
+        // Свайпы
+        let touchStart = null;
+        boardEl.addEventListener('touchstart', e => {
+        touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        }, {passive: true});
+
+        boardEl.addEventListener('touchend', e => {
+        if (!touchStart || gameOver) return;
+        const dx = e.changedTouches[0].clientX - touchStart.x;
+        const dy = e.changedTouches[0].clientY - touchStart.y;
+        if (Math.abs(dx) > Math.abs(dy)) {
+        if (dx > 30) press('right');
+        else if (dx < -30) press('left');
+        } else {
+        if (dy > 40) hardDrop();
+        else if (dy < -40) press('rotate');
+        }
+        touchStart = null;
+        }, {passive: true});
+
+        // Клавиатура для ПК
+        document.addEventListener('keydown', e => {
+        if (gameOver) { if (e.key === 'r' || e.key === 'R') reset(); return; }
+        if (e.key === 'ArrowLeft') press('left');
+        else if (e.key === 'ArrowRight') press('right');
+        else if (e.key === 'ArrowDown') press('down');
+        else if (e.key === 'ArrowUp') press('rotate');
+        else if (e.key === ' ') { e.preventDefault(); hardDrop(); }
+        });
+
+        // Старт
+        reset();
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
